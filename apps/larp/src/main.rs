@@ -259,7 +259,8 @@ struct Dotenv {
 impl Dotenv {
     /// Reads `entries` up to the first that fails. Taken: each name starting
     /// `LARP_`, with a value that is not empty, that `is_set` does not
-    /// report and that no earlier line gave.
+    /// report and that no earlier line gave, in any case: Windows names are
+    /// one variable whatever their case.
     fn read(
         entries: impl Iterator<Item = dotenvy::Result<(String, String)>>,
         is_set: impl Fn(&str) -> bool,
@@ -273,7 +274,10 @@ impl Dotenv {
                     break;
                 }
             };
-            let again = dotenv.taken.iter().any(|(taken, _)| *taken == name);
+            let again = dotenv
+                .taken
+                .iter()
+                .any(|(taken, _)| taken.eq_ignore_ascii_case(&name));
             if name.starts_with("LARP_") && !value.is_empty() && !again && !is_set(&name) {
                 dotenv.taken.push((name, value));
             } else {
@@ -308,13 +312,21 @@ impl Dotenv {
     }
 }
 
-/// Sets the `LARP_*` variables of `.env` in the current directory that are
+/// The `.env` to read: the one beside the executable. Not the current
+/// directory's: several `LARP_*` variables name DLLs to load, and a folder
+/// that can replace `larp.exe` is the only one already trusted that far.
+fn dotenv_path() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join(".env"))
+}
+
+/// Sets the `LARP_*` variables of the `.env` beside the executable that are
 /// not set yet (see [`Dotenv::read`]) and says so on stderr: not through the
 /// log, whose filter (`LARP_LOG`) the file itself can set. Called first in
 /// `main`: what follows reads `LARP_*`, and the environment may change only
 /// while there is one thread.
 fn load_dotenv() {
-    let dotenv = match dotenvy::from_path_iter(".env") {
+    let Some(path) = dotenv_path() else { return };
+    let dotenv = match dotenvy::from_path_iter(&path) {
         Ok(entries) => Dotenv::read(entries, |name| std::env::var_os(name).is_some()),
         Err(e) if e.not_found() => Dotenv::default(),
         Err(e) => Dotenv {
@@ -869,7 +881,7 @@ fn view_limit_from_env(value: Option<&str>) -> Option<u32> {
 
 #[cfg(test)]
 mod dotenv_tests {
-    use super::Dotenv;
+    use super::{Dotenv, dotenv_path};
 
     fn read(file: &str, set: &[&str]) -> Dotenv {
         let entries = dotenvy::from_read_iter(file.as_bytes());
@@ -913,6 +925,22 @@ mod dotenv_tests {
         let dotenv = read("LARP_A=first\nLARP_A=second\n", &[]);
         assert_eq!(dotenv.taken, [("LARP_A".to_owned(), "first".to_owned())]);
         assert_eq!(dotenv.left_out, 1);
+    }
+
+    #[test]
+    fn a_later_line_for_the_same_name_in_another_case_is_left_out() {
+        let dotenv = read("LARP_Foo=first\nLARP_FOO=second\n", &[]);
+        assert_eq!(dotenv.taken, [("LARP_Foo".to_owned(), "first".to_owned())]);
+        assert_eq!(dotenv.left_out, 1);
+    }
+
+    #[test]
+    fn the_file_read_is_beside_the_executable_not_in_the_current_directory() {
+        let exe = std::env::current_exe().unwrap();
+        let path = dotenv_path().unwrap();
+        assert_eq!(path, exe.parent().unwrap().join(".env"));
+        // `cargo test` runs from the package folder, the test binary is in `target`.
+        assert_ne!(path, std::env::current_dir().unwrap().join(".env"));
     }
 
     #[test]
