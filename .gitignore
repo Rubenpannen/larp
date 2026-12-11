@@ -23,3 +23,66 @@ linux.env
 .direnv/
 devenv.local.nix
 devenv.local.yaml
+
+# Local configuration (controls.ini and options.ini sit next to the
+# executable or in the folder larp runs from; docs/controls.example.ini is the template)
+/controls.ini
+/options.ini
+# A mod's overlay settings (DLSS Enabler writes it into the folder the launcher runs from)
+/imgui.ini
+
+# Places people tend to drop data into. Keep data outside the repo instead.
+/game/
+/games/
+/assets/
+/data/
+/dump/
+/dumps/
+/extracted/
+/cache/
+/out/
+
+# Libraries, symbols and other build leftovers
+*.pdb
+*.lib
+*.sys
+*.obj
+*.exp
+*.ilk
+
+# Console packages and containers
+*.xvc
+*.msixvc
+*.xsp
+
+# Typical game data (non-exhaustive on purpose)
+*.bin
+# The one exception: the BCPack format's constant tables.
+!/crates/larp-formats/src/bcpack-tables.bin
+*.dat
+*.pak
+*.dds
+*.ktx
+*.ktx2
+*.dxbc
+*.cso
+*.spv
+*.wav
+*.xma
+*.ogg
+*.opus
+*.mp3
+*.mp4
+*.bik
+*.bk2
+*.awc
+*.zip
+*.7z
+*.rar
+
+# Editor / OS noise
+.vs/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
