@@ -1163,6 +1163,36 @@ pub(super) fn read_xinput_slots<T>(
     })
 }
 
+/// Whether PlayStation pads are read beside the pads XInput lists. XInput
+/// does not say which HID device a pad is, so in `Auto` a pad a remapper
+/// (DS4Windows, Steam Input) also shows through XInput would be read twice:
+/// there they are read only while XInput lists none.
+#[cfg(any(windows, test))]
+pub(super) fn reads_hid(mode: Mode, xinput_lists_a_pad: bool) -> bool {
+    match mode {
+        Mode::Off => false,
+        Mode::Auto => !xinput_lists_a_pad,
+        Mode::Both => true,
+    }
+}
+
+/// Refills `pads` through `read` (as `pads_into` does) when `mode` reads
+/// PlayStation pads beside the XInput slots this poll read, and empties it
+/// when it does not, so no slot is given a HID pad.
+#[cfg(any(windows, test))]
+pub(super) fn hid_pads_into<T>(
+    mode: Mode,
+    xinput: &[Option<T>; super::PADS],
+    pads: &mut Vec<(u64, PadState)>,
+    read: impl FnOnce(&mut Vec<(u64, PadState)>),
+) {
+    if reads_hid(mode, xinput.iter().any(Option::is_some)) {
+        read(pads);
+    } else {
+        pads.clear();
+    }
+}
+
 /// Keep the device already routed to this slot, or take an unclaimed HID pad.
 #[cfg(any(windows, test))]
 pub(super) fn hid_for_slot(
@@ -1190,7 +1220,7 @@ pub(super) fn slots(
     assigned: &mut [Option<u64>; super::PADS],
     hid: impl FnOnce() -> Vec<(u64, PadState)>,
 ) -> [Option<PadState>; super::PADS] {
-    if mode == Mode::Off || mode == Mode::Auto && xinput.iter().any(Option::is_some) {
+    if !reads_hid(mode, xinput.iter().any(Option::is_some)) {
         assigned.fill(None);
         return xinput;
     }
@@ -2248,6 +2278,38 @@ mod tests {
         }));
         assert_eq!(readings, [Some(pressed), Some(other), Some(other), Some(other)]);
         assert_eq!(owners, [9, 7, 8, u64::MAX]);
+    }
+
+    #[test]
+    fn automatic_mode_reads_hid_pads_only_while_xinput_lists_none() {
+        assert!(reads_hid(Mode::Auto, false));
+        assert!(!reads_hid(Mode::Auto, true));
+        assert!(reads_hid(Mode::Both, false));
+        assert!(reads_hid(Mode::Both, true));
+        assert!(!reads_hid(Mode::Off, false));
+        assert!(!reads_hid(Mode::Off, true));
+    }
+
+    #[test]
+    fn a_poll_in_automatic_mode_drops_hid_pads_once_xinput_lists_one() {
+        let hid = PadState { buttons: A, ..PadState::default() };
+        let remapped = PadState { buttons: Y, ..PadState::default() };
+        let none: [Option<PadState>; super::super::PADS] = [None; super::super::PADS];
+        let listed = [None, None, Some(remapped), None];
+        let mut pads = Vec::new();
+        // XInput lists nothing: the DualSense is read over HID.
+        hid_pads_into(Mode::Auto, &none, &mut pads, |out| *out = vec![(7, hid)]);
+        assert_eq!(pads, [(7, hid)]);
+        // A remapper lists the same pad through XInput: HID is not read, and
+        // last poll's pad is gone, so no empty slot shows it a second time.
+        hid_pads_into(Mode::Auto, &listed, &mut pads, |_| panic!("HID read beside XInput in Auto"));
+        assert!(pads.is_empty());
+        assert!((0..super::super::PADS).all(|slot| hid_for_slot(slot, &pads, |_| u64::MAX).is_none()));
+        // Both keeps reading HID beside XInput; Off never reads it.
+        hid_pads_into(Mode::Both, &listed, &mut pads, |out| *out = vec![(7, hid)]);
+        assert_eq!(pads, [(7, hid)]);
+        hid_pads_into(Mode::Off, &none, &mut pads, |_| panic!("HID read with LARP_DUALSENSE=0"));
+        assert!(pads.is_empty());
     }
 
     #[test]

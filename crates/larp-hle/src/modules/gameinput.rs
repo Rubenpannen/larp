@@ -1993,14 +1993,17 @@ mod host {
                 });
             });
             if slot == 0 {
-                if super::playstation::mode() == super::playstation::Mode::Off {
-                    self.ps_cache.clear();
-                } else {
-                    super::playstation::pads_into(&mut self.ps_cache);
-                }
                 self.xinput = super::playstation::read_xinput_slots(
                     |i| xinput_state(i, &mut self.packets),
                     |i| ps_slot(i, u64::MAX),
+                );
+                // In Auto, a pad XInput lists may be a remapper's view of a
+                // PlayStation pad: read HID pads only while it lists none.
+                super::playstation::hid_pads_into(
+                    super::playstation::mode(),
+                    &self.xinput,
+                    &mut self.ps_cache,
+                    super::playstation::pads_into,
                 );
             }
             // Publish readings in slot order so automatic button prompts follow
